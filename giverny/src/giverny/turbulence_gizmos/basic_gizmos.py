@@ -326,7 +326,20 @@ def check_option_parameter(metadata, option, dataset_title, timepoint_start, var
     """
     check that the 'option' parameter used by getPosition was correctly specified.
     """
-    timepoint_end, delta_t_original, cadence = option
+    focus_text = '\033[43m'
+    default_text = '\033[0m'
+    if variable != 'position' and len(option) != 2:
+        raise Exception(f"'time_end' and 'delta_t' (option = [time_end, delta_t]) must be specified for the time series queries, e.g.:\n" \
+                        f"result = getData(dataset, variable, time, temporal_method, spatial_method, spatial_operator, points, {focus_text}{'option'}{default_text})")
+    elif variable == 'position':
+        if len(option) != 3:
+            raise Exception(f"'time_end', 'delta_t' and 'delta_t_integral' (option = [time_end, delta_t, delta_t_integral]) must be specified for the 'position' variable queries, e.g.:\n" \
+                            f"result = getData(dataset, variable, time, temporal_method, spatial_method, spatial_operator, points, {focus_text}{'option'}{default_text})")
+            
+        delta_t_integral = option[2]
+    
+    timepoint_end, delta_t_original = option[:2]
+    time_range = abs(timepoint_end - timepoint_start)
     time_sign = np.sign(timepoint_end - timepoint_start)
     delta_t = time_sign * abs(delta_t_original)
     
@@ -336,12 +349,6 @@ def check_option_parameter(metadata, option, dataset_title, timepoint_start, var
         for variable_info in metadata['datasets'][dataset_title]['physicalVariables']
     }.get(variable, metadata['datasets'][dataset_title]['simulation']['tlims']['isDiscrete'])
     
-    if timepoint_end == -999.9 or delta_t_original == -999.9:
-        focus_text = '\033[43m'
-        default_text = '\033[0m'
-        raise Exception(f"'time_end' and 'delta_t' (option = [time_end, delta_t]) must be specified for the 'position' variable and time series queries, e.g.:\n" \
-                        f"result = getData(dataset, variable, time, temporal_method, spatial_method, spatial_operator, points, {focus_text}{'option'}{default_text})")
-    
     # check that the user-input timepoint_end is a valid timepoint for the dataset.
     check_timepoint(metadata, timepoint_end, dataset_title, variable, query_type)
     
@@ -349,14 +356,19 @@ def check_option_parameter(metadata, option, dataset_title, timepoint_start, var
         raise Exception(f"time ({timepoint_start}) must not equal time_end ({timepoint_end})")
     elif delta_t_original <= 0.0:
         raise Exception(f"delta_t must be > 0.0")
+    elif variable == 'position' and delta_t_integral <= 0.0:
+        raise Exception(f"delta_t_integral must be > 0.0")
     elif time_sign > 0.0 and (timepoint_start + delta_t) > timepoint_end and not math.isclose(timepoint_start + delta_t, timepoint_end, rel_tol = 10**-9, abs_tol = 0.0):
         raise Exception(f"'time' + 'delta_t' is greater than 'time_end': {timepoint_start} + {delta_t} = {timepoint_start + delta_t} > {timepoint_end}")
     elif time_sign < 0.0 and (timepoint_start + delta_t) < timepoint_end and not math.isclose(timepoint_start + delta_t, timepoint_end, rel_tol = 10**-9, abs_tol = 0.0):
         raise Exception(f"'time' - 'delta_t' is less than 'time_end': {timepoint_start} - {delta_t_original} = {timepoint_start + delta_t} < {timepoint_end}")
-    elif time_index_dataset and delta_t != int(delta_t):
+    elif time_index_dataset and not math.isclose(delta_t, round(delta_t), rel_tol = 10**-9, abs_tol = 0.0):
         raise Exception(f"delta_t must be an integer for discrete time dataset variables")
-    elif cadence < 1 or cadence != int(cadence):
-        raise Exception(f"cadence must be an integer >= 1")
+    elif not math.isclose((time_range / delta_t_original), round(time_range / delta_t_original), rel_tol = 10**-9, abs_tol = 0.0):
+        raise Exception(f"abs[time_end - time] ({time_range}) must be an integer multiple of delta_t ({delta_t_original})")
+    elif variable == 'position' and (delta_t_integral > delta_t_original or
+                                     not math.isclose((delta_t_original / delta_t_integral), round(delta_t_original / delta_t_integral), rel_tol = 10**-9, abs_tol = 0.0)):
+        raise Exception(f"delta_t_integral ({delta_t_integral}) must be <= delta_t ({delta_t_original}), and delta_t must be an integer multiple of delta_t_integral")
         
     return
 
@@ -741,7 +753,7 @@ def get_parquet_time_info(metadata, dataset_title):
     
     return (time_offset, time_align, time_step)
 
-def get_interpolation_tsv_header(metadata, dataset_title, variable_name, timepoint, timepoint_end, delta_t, cadence, sint, tint):
+def get_interpolation_tsv_header(metadata, dataset_title, variable_name, timepoint, timepoint_end, delta_t, delta_t_integral, sint, tint):
     """
     get the interpolation tsv header.
     """
@@ -775,7 +787,7 @@ def get_interpolation_tsv_header(metadata, dataset_title, variable_name, timepoi
     }[operator]
     
     if variable_name == 'position':
-        point_header = f'dataset: {dataset_title}, variable: {variable_name}, time: {timepoint}, time end: {timepoint_end}, delta t: {delta_t}, cadence: {cadence}, ' + \
+        point_header = f'dataset: {dataset_title}, variable: {variable_name}, time: {timepoint}, time end: {timepoint_end}, delta t: {delta_t}, delta t integral: {delta_t_integral}, ' + \
                        f'temporal method: {tint}, spatial method: {method}, spatial operator: {operator}' + '\t' * num_data_columns + '\n'
     elif (timepoint_end != -999.9 and delta_t != -999.9):
         point_header = f'dataset: {dataset_title}, variable: {variable_name}, time: {timepoint}, time end: {timepoint_end}, delta t: {delta_t}, ' + \
@@ -870,7 +882,7 @@ def write_interpolation_tsv_file(cube, points, interpolation_data, output_filena
         # output header.
         output_header = [header_row.split('\t') 
                          for header_row in get_interpolation_tsv_header(cube.metadata, cube.dataset_title, cube.var, cube.timepoint_original,
-                                                                        cube.timepoint_end, cube.delta_t, cube.cadence, cube.sint, cube.tint).split('\n')]
+                                                                        cube.timepoint_end, cube.delta_t, cube.delta_t_integral, cube.sint, cube.tint).split('\n')]
         # append the timepoint column header because the output array is now multi-dimensional with time components to handle time series queries.
         output_header[-1].insert(0, 'time')
 

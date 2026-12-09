@@ -231,7 +231,12 @@ class turb_dataset():
         else:
             self.timepoint = timepoint
         self.timepoint_original = timepoint_original
-        self.timepoint_end, self.delta_t, self.cadence = option
+        if self.var == 'position':
+            self.timepoint_end, self.delta_t, self.delta_t_integral = option
+        else:
+            self.timepoint_end, self.delta_t = option
+            # placeholder value.
+            self.delta_t_integral = self.delta_t
         # delta_t with sign.
         self.delta_t_signed = np.sign(self.timepoint_end - self.timepoint_original) * abs(self.delta_t)
         # cube size.

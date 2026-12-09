@@ -132,7 +132,7 @@ def getCutout(cube, var, xyzt_axes_ranges_original, xyzt_strides,
     # placeholder values for getData settings.
     spatial_method = 'none'
     temporal_method = 'none'
-    option = [-999.9, -999.9, 1]
+    option = [-999.9, -999.9]
     
     if dataset_title in ['sabl2048low', 'sabl2048high', 'stsabl2048low', 'stsabl2048high'] and var == 'velocity':
         # zcoor_uv are the default z-axis coordinates for the 'velocity' variable of the 'sabl' datasets.
@@ -314,7 +314,7 @@ def getCutout_housekeeping_procedures(query_type, metadata, dataset_title, axes_
     return (var_offsets, axes_ranges, timepoint_range)
 
 def getData(cube, var, timepoint_original_notebook, temporal_method, spatial_method_original, spatial_operator, points,
-            option = [-999.9, -999.9, 1],
+            option = [-999.9, -999.9],
             return_times = False, trace_memory = False, verbose = True):
     """
     interpolate/differentiate the variable for the specified points from the various JHTDB datasets.
@@ -364,10 +364,6 @@ def getData(cube, var, timepoint_original_notebook, temporal_method, spatial_met
     # number of queried points.
     num_points = len(points)
     
-    # append a cadence of 1 if the option parameter was specified but a cadence was not.
-    if len(option) == 2:
-        option.append(1)
-    
     # -----
     # housekeeping procedures.
     var_offsets, timepoint, spatial_method, datatype = \
@@ -390,13 +386,20 @@ def getData(cube, var, timepoint_original_notebook, temporal_method, spatial_met
     time_lower = np.float64(time_metadata['lower'])
         
     # option parameter values.
-    timepoint_end, delta_t_original, cadence = option
+    timepoint_end, delta_t_original = option[:2]
+    if var == 'position':
+        delta_t_integral_original = option[2]
+    else:
+        # placeholder value.
+        delta_t_integral_original = delta_t_original
+    cadence = int(delta_t_original / delta_t_integral_original)
     time_sign = np.sign(timepoint_end - timepoint_original_notebook)
     delta_t = time_sign * abs(delta_t_original)
+    delta_t_integral = time_sign * abs(delta_t_integral_original)
     
     # default timepoint range which only queries the first timepoint for non-'position' variables and non-time series queries.
     timepoint_range = np.arange(timepoint_original_notebook, timepoint_original_notebook + 1, 2)
-    if var != 'position' and option != [-999.9, -999.9, 1]:
+    if var != 'position' and option != [-999.9, -999.9]:
         # timepoint range for the time series queries.
         timepoint_range = np.arange(timepoint_original_notebook, timepoint_end, delta_t)
         
@@ -411,10 +414,10 @@ def getData(cube, var, timepoint_original_notebook, temporal_method, spatial_met
         num_timepoints = len(timepoint_range)
     else:
         # handles the 'position' variable.
-        position_timepoints = np.arange(timepoint_original_notebook, timepoint_end, delta_t)
-        # add in the last timepoint if the final timepoint in the range is delta_t less than timepoint_end. np.arange is not good at handling
+        position_timepoints = np.arange(timepoint_original_notebook, timepoint_end, delta_t_integral)
+        # add in the last timepoint if the final timepoint in the range is delta_t_integral less than timepoint_end. np.arange is not good at handling
         # floating point step sizes.
-        if math.isclose(position_timepoints[-1] + delta_t, timepoint_end, rel_tol = 10**-9, abs_tol = 0.0):
+        if math.isclose(position_timepoints[-1] + delta_t_integral, timepoint_end, rel_tol = 10**-9, abs_tol = 0.0):
             position_timepoints = np.append(position_timepoints, timepoint_end)
             
         num_timepoints = len(position_timepoints)
@@ -439,7 +442,7 @@ def getData(cube, var, timepoint_original_notebook, temporal_method, spatial_met
     
     # get the result header, which only contains the names for each column of the data values.
     output_header = get_interpolation_tsv_header(metadata, cube.dataset_title, cube.var, cube.timepoint_original,
-                                                 cube.timepoint_end, cube.delta_t, cube.cadence, cube.sint, cube.tint)
+                                                 cube.timepoint_end, cube.delta_t, cube.delta_t_integral, cube.sint, cube.tint)
     # the 'position' variable does not have 'x_point', 'y_point', and 'z_point' in the output header to skip over.
     header_skip = 3
     if var == 'position':
@@ -475,7 +478,7 @@ def getData(cube, var, timepoint_original_notebook, temporal_method, spatial_met
                 cube, points, 
                 time_start = timepoint_original_notebook, 
                 time_end = timepoint_end, 
-                delta_time = delta_t_original,
+                delta_time = delta_t_integral_original,
                 temporal_method = temporal_method, 
                 spatial_method = spatial_method_original,
                 trace_memory = trace_memory, 
@@ -726,7 +729,7 @@ def getData(cube, var, timepoint_original_notebook, temporal_method, spatial_met
                 # only returning the position array ('result') to keep consistent with other getData variables. the time array can be calculated in the notebook if needed
                 # as t = np.linspace(timepoint, timepoint_end, steps_to_keep + 1).astype(np.float32).
                 result, t = lJHTDB.getPosition(data_set = dataset_title,
-                                               starttime = timepoint, endtime = timepoint_end, dt = delta_t_original,
+                                               starttime = timepoint, endtime = timepoint_end, dt = delta_t_integral_original,
                                                point_coords = points_tmp, sinterp = sint, steps_to_keep = steps_to_keep)
 
                 # only return the final point positions to keep consistent with the other "get" functions.
@@ -982,7 +985,7 @@ def getData_housekeeping_procedures(query_type, metadata, dataset_title, points,
     # check that the user-input temporal interpolation (temporal_method) is a valid temporal interpolation method.
     check_temporal_method(metadata, temporal_method, dataset_title, var)
     # check that option parameters are valid if specified (applies to getPosition and time series queries).
-    if var == 'position' or option != [-999.9, -999.9, 1]:
+    if var == 'position' or option != [-999.9, -999.9]:
         check_option_parameter(metadata, option, dataset_title, timepoint_original, var, query_type)
     
     # pre-processing steps.
