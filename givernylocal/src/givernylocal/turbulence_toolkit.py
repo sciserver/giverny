@@ -295,7 +295,6 @@ def getData(cube, var, timepoint_original, temporal_method, spatial_method_origi
     else:
         # placeholder value.
         delta_t_integral_original = delta_t_original
-    cadence = int(delta_t_original / delta_t_integral_original)
     time_sign = np.sign(timepoint_end - timepoint_original)
     delta_t = time_sign * abs(delta_t_original)
     delta_t_integral = time_sign * abs(delta_t_integral_original)
@@ -303,20 +302,13 @@ def getData(cube, var, timepoint_original, temporal_method, spatial_method_origi
     # default timepoint range which only queries the first timepoint for non-'position' variables and non-time series queries. in the givernylocal code
     # this is only used to verify the integrity of the results retrieved through the rest service.
     timepoint_range = np.arange(timepoint_original, timepoint_original + 1, 2)
-    if var != 'position' and option != [-999.9, -999.9]:
-        # timepoint range for the time series queries.
+    if var == 'position' or (var != 'position' and option != [-999.9, -999.9]):
+        # timepoint range for the 'position' variable and time series queries.
         timepoint_range = np.arange(timepoint_original, timepoint_end, delta_t)
         
         # add in the last timepoint if the final timepoint in the range is delta_t less than timepoint_end. np.arange is not good at handling
         # floating point step sizes.
         if math.isclose(timepoint_range[-1] + delta_t, timepoint_end, rel_tol = 10**-9, abs_tol = 0.0):
-            timepoint_range = np.append(timepoint_range, timepoint_end)
-    elif var == 'position':
-        # handles the 'position' variable.
-        timepoint_range = np.arange(timepoint_original, timepoint_end, delta_t_integral)
-        # add in the last timepoint if the final timepoint in the range is delta_t_integral less than timepoint_end. np.arange is not good at handling
-        # floating point step sizes.
-        if math.isclose(timepoint_range[-1] + delta_t_integral, timepoint_end, rel_tol = 10**-9, abs_tol = 0.0):
             timepoint_range = np.append(timepoint_range, timepoint_end)
     
     # handles all variables except 'position'.
@@ -349,14 +341,24 @@ def getData(cube, var, timepoint_original, temporal_method, spatial_method_origi
     request_points = "\n".join(["\t".join(["%.8f" % coord for coord in point]) for point in points])
 
     # request url.
-    # url = f'https://web.idies.jhu.edu/turbulence-svc/values?authToken={auth_token}&dataset={dataset_title}&function=GetVariable&var={var}' \
-    #       f'&t={timepoint_original}&sint={spatial_method_original}&sop={spatial_operator}&tint={temporal_method}' \
-    #       f'&timepoint_end={timepoint_end}&delta_t={delta_t_integral_original}'
+    # if var != 'position':
+    #     url = f'https://web.idies.jhu.edu/turbulence-svc/values?authToken={auth_token}&dataset={dataset_title}&function=GetVariable&var={var}' \
+    #           f'&t={timepoint_original}&sint={spatial_method_original}&sop={spatial_operator}&tint={temporal_method}' \
+    #           f'&timepoint_end={timepoint_end}&delta_t={delta_t_original}'
+    # else:
+    #     url = f'https://web.idies.jhu.edu/turbulence-svc/values?authToken={auth_token}&dataset={dataset_title}&function=GetVariable&var={var}' \
+    #           f'&t={timepoint_original}&sint={spatial_method_original}&sop={spatial_operator}&tint={temporal_method}' \
+    #           f'&timepoint_end={timepoint_end}&delta_t={delta_t_original}&delta_t_integral={delta_t_integral_original}'
     
     # TESTING. put back the url above for production.
-    url = f'https://web.idies.jhu.edu/turbsvc-testing/values?authToken={auth_token}&dataset={dataset_title}&function=GetVariable&var={var}' \
-          f'&t={timepoint_original}&sint={spatial_method_original}&sop={spatial_operator}&tint={temporal_method}' \
-          f'&timepoint_end={timepoint_end}&delta_t={delta_t_integral_original}'
+    if var != 'position':
+        url = f'https://web.idies.jhu.edu/turbsvc-testing/values?authToken={auth_token}&dataset={dataset_title}&function=GetVariable&var={var}' \
+              f'&t={timepoint_original}&sint={spatial_method_original}&sop={spatial_operator}&tint={temporal_method}' \
+              f'&timepoint_end={timepoint_end}&delta_t={delta_t_original}'
+    else:
+        url = f'https://web.idies.jhu.edu/turbsvc-testing/values?authToken={auth_token}&dataset={dataset_title}&function=GetVariable&var={var}' \
+              f'&t={timepoint_original}&sint={spatial_method_original}&sop={spatial_operator}&tint={temporal_method}' \
+              f'&timepoint_end={timepoint_end}&delta_t={delta_t_original}&delta_t_integral={delta_t_integral_original}'
     
     try:
         # send http post request.
@@ -400,14 +402,14 @@ def getData(cube, var, timepoint_original, temporal_method, spatial_method_origi
     # insert the output header at the beginning of the result for each timepoint.
     result = result.reshape((num_timepoints, points_len, result_header_len))
     results = []
-    for result_array in result[::cadence]:
+    for result_array in result:
         df = pd.DataFrame(data = result_array, columns = result_header)
         # give the index column a name for each dataframe in results.
         df.index.name = 'index'
         results.append(df)
         
     # store the return times list as a dataset variable so that it can be used for metadata.
-    cube.times = np.round(timepoint_range[::cadence], decimals = 12)
+    cube.times = np.round(timepoint_range, decimals = 12)
     
     # -----
     end_time = time.perf_counter()
